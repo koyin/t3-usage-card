@@ -2,7 +2,7 @@
 
 An always-visible usage card at the bottom of the [T3 Code](https://github.com/pingdotgg/t3code) sidebar. It shows what you spent today and how much of your rate limits you've used, for every connected provider (Codex, Claude, Antigravity, and more), as small bars.
 
-> **macOS only** · Works with T3 Code Desktop (Nightly, Beta, and stable).
+> **macOS and Windows** · Works with T3 Code Desktop (Nightly, Beta, and stable).
 
 ## Screenshots
 
@@ -25,15 +25,27 @@ An always-visible usage card at the bottom of the [T3 Code](https://github.com/p
 
 T3 Code's desktop app can load a [custom frontend](https://github.com/pingdotgg/t3code/blob/main/docs/user/custom-frontends.md) instead of its built-in one. This repository holds a small patch to T3 Code's web app: one new component and two lines in the sidebar. You can read it in [`patches/usage-card.patch`](patches/usage-card.patch).
 
-`install.sh` downloads the source of the exact T3 Code version you have installed, applies the patch, checks it, builds it, and puts the result in `~/.t3-usage-card/frontend`. Your servers, agents and settings are untouched.
+`install.sh` (macOS) or `install.ps1` (Windows) downloads the source of the exact T3 Code version you have installed, applies the patch, checks it, builds it, and puts the result in `~/.t3-usage-card/frontend` (`%USERPROFILE%\.t3-usage-card\frontend` on Windows). Your servers, agents and settings are untouched.
 
 ## Requirements
+
+### macOS
 
 - macOS with the T3 Code desktop app (Nightly, Beta, or stable). Your version needs a matching release tag in T3 Code's repository. Published builds have one, though a Nightly's tag can show up a little after the app update.
 - git and python3, from the Xcode command line tools: `xcode-select --install`
 - [Vite+](https://viteplus.dev/guide/): `curl -fsSL https://vite.plus | bash`
 
+### Windows
+
+- Windows 10 or 11 with the T3 Code desktop app, started at least once (the installer reads the version T3 Code last started from `%USERPROFILE%\.t3\userdata`). As on macOS, the version needs a matching release tag.
+- git: `winget install --id Git.Git -e`
+- [Vite+](https://viteplus.dev/guide/): `irm https://vite.plus/ps1 | iex`
+
+No Python needed: Windows PowerShell 5.1, built into Windows, is enough.
+
 ## Install
+
+### macOS
 
 ```sh
 git clone https://github.com/augiefra/t3-usage-card.git
@@ -43,22 +55,35 @@ cd t3-usage-card
 
 The first run takes about a minute. Then, once, in T3 Code: open **View → Use Custom Frontend…**, paste `~/.t3-usage-card/frontend` (the script prints the full path), and choose **Trust and Use**.
 
+### Windows
+
+In PowerShell or Command Prompt:
+
+```bat
+git clone https://github.com/augiefra/t3-usage-card.git
+cd t3-usage-card
+.\install.cmd -AutoUpdate
+```
+
+`install.cmd` runs `install.ps1` without changing PowerShell's execution policy. If you prefer, run `powershell -ExecutionPolicy Bypass -File .\install.ps1 -AutoUpdate` instead. Then, once, in T3 Code: open the command palette (**Ctrl+K**), choose **Custom frontend → Configure…**, paste `%USERPROFILE%\.t3-usage-card\frontend` (the script prints the full path), and choose **Trust and Use**.
+
 ## Updates
 
 The custom frontend has to match your T3 Code version, and Nightly updates almost every day.
 
-- With `--auto-update`, a small macOS background agent rebuilds the card whenever T3 Code updates, and checks once an hour as a fallback. It copies `install.sh` and `patches/` into `~/.t3-usage-card`, so you can safely delete the cloned repository afterward. T3 Code reloads its window by itself when the new build lands, and you get a notification.
+- With `--auto-update` (macOS), a small background agent rebuilds the card whenever T3 Code updates, and checks once an hour as a fallback. It copies `install.sh` and `patches/` into `~/.t3-usage-card`, so you can safely delete the cloned repository afterward. T3 Code reloads its window by itself when the new build lands, and you get a notification.
+- With `-AutoUpdate` (Windows), a per-user scheduled task named **T3 usage card update** checks at sign-in and every 15 minutes, and rebuilds when T3 Code reports a new version. Like on macOS, it copies `install.ps1` and `patches/` into `%USERPROFILE%\.t3-usage-card`, and you get a notification when a new build lands.
 - If the patch doesn't apply to a new version, or the checks or build fail, nothing is installed and T3 Code keeps the previous card. You get one notification for that version.
-- Without `--auto-update`, run `./install.sh` after each T3 Code update.
+- Without automatic updates, run `./install.sh` (or `.\install.cmd` on Windows) after each T3 Code update.
 - Log: `~/.t3-usage-card/update.log`
 
 Note that an automatic update reloads the T3 Code window, even while you're typing.
 
 ## Uninstall
 
-1. In T3 Code, choose **View → Restore Bundled Frontend**.
-2. Run `./install.sh --remove-auto-update` (or `~/.t3-usage-card/install.sh --remove-auto-update`).
-3. Delete `~/.t3-usage-card`.
+1. In T3 Code, choose **View → Restore Bundled Frontend** (on Windows: command palette → **Custom frontend → Restore bundled frontend**).
+2. Run `./install.sh --remove-auto-update` (or `~/.t3-usage-card/install.sh --remove-auto-update`). On Windows: `.\install.cmd -RemoveAutoUpdate`.
+3. Delete `~/.t3-usage-card` (`%USERPROFILE%\.t3-usage-card` on Windows).
 
 ## Safety
 

@@ -1,0 +1,7 @@
+# Keep the patch and shell script LF everywhere, even with core.autocrlf=true on Windows.
+*.patch text eol=lf
+*.sh text eol=lf
+*.json text eol=lf
+# Windows scripts.
+*.ps1 text eol=crlf
+*.cmd text eol=crlf
