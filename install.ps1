@@ -10,7 +10,8 @@
   .\install.ps1 -RemoveAutoUpdate     stop the automatic rebuilds
 
   Environment (optional):
-    T3_VERSION            T3 Code version to build for (default: the last version T3 Code started)
+    T3_VERSION            T3 Code version to build for (default: the installed app's version)
+    T3_APP                T3 Code's install folder (default: Nightly, then Beta, then stable)
     T3_USAGE_CARD_HOME    working folder (default: ~\.t3-usage-card)
     T3CODE_HOME           T3 Code's data folder, if you moved it (default: ~\.t3)
 #>
@@ -196,14 +197,77 @@ function Copy-Tree([string]$From, [string]$To, [string[]]$Options) {
   if ($LASTEXITCODE -ge 8) { Stop-WithFailure "Couldn't copy the build into $To." }
 }
 
+# Reads "version" from package.json inside resources\app.asar.
+# asar layout: 4-byte pickle size, 4-byte header size, 4-byte payload size, 4-byte JSON length, JSON.
+function Get-AsarVersion([string]$Folder) {
+  $asar = Join-Path $Folder 'resources\app.asar'
+  if (-not (Test-Path $asar)) { return $null }
+  try {
+    $stream = [IO.File]::OpenRead($asar)
+    try {
+      $reader = New-Object IO.BinaryReader($stream)
+      [void]$reader.ReadUInt32()
+      $headerSize = $reader.ReadUInt32()
+      [void]$reader.ReadUInt32()
+      $jsonLength = $reader.ReadUInt32()
+      $header = $Utf8.GetString($reader.ReadBytes([int]$jsonLength)) | ConvertFrom-Json
+      $entry = $header.files.'package.json'
+      if (-not $entry -or -not $entry.offset) { return $null }
+      [void]$stream.Seek(8 + [long]$headerSize + [long]$entry.offset, 'Begin')
+      $package = $Utf8.GetString($reader.ReadBytes([int]$entry.size)) | ConvertFrom-Json
+      return $package.version
+    } finally { $stream.Dispose() }
+  } catch { return $null }
+}
+
+# The NSIS installer registers T3 Code under Uninstall with its full version (nightly suffix included).
+function Find-T3App {
+  if ($env:T3_APP) {
+    return [pscustomobject]@{ Folder = $env:T3_APP; Version = $null }
+  }
+  $roots = @(
+    'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall',
+    'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall',
+    'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall'
+  )
+  $found = foreach ($root in $roots) {
+    Get-ChildItem $root -ErrorAction SilentlyContinue | ForEach-Object {
+      $p = Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue
+      if ($p -and $p.PSObject.Properties['DisplayName'] -and $p.DisplayName -like 'T3 Code*') {
+        $folder = if ($p.PSObject.Properties['InstallLocation']) { $p.InstallLocation } else { $null }
+        $ver = if ($p.PSObject.Properties['DisplayVersion']) { $p.DisplayVersion } else { $null }
+        $rank = if ($p.DisplayName -like '*(Nightly)*') { 0 } elseif ($p.DisplayName -like '*(Beta)*') { 1 } else { 2 }
+        [pscustomobject]@{ Folder = $folder; Version = $ver; Rank = $rank }
+      }
+    }
+  }
+  if (-not $found) {
+    # No registry entry: look in the default per-user install location.
+    $found = Get-ChildItem (Join-Path $env:LOCALAPPDATA 'Programs') -Directory -Filter 'T3 Code*' -ErrorAction SilentlyContinue |
+      ForEach-Object {
+        $rank = if ($_.Name -like '*(Nightly)*') { 0 } elseif ($_.Name -like '*(Beta)*') { 1 } else { 2 }
+        [pscustomobject]@{ Folder = $_.FullName; Version = $null; Rank = $rank }
+      }
+  }
+  return @($found) | Sort-Object Rank | Select-Object -First 1
+}
+
 if ($RemoveAutoUpdate) { Remove-UpdateTask; exit 0 }
 
 $Version = if ($env:T3_VERSION) { $env:T3_VERSION.Trim() } else { $null }
 if (-not $Version) {
+  $app = Find-T3App
+  if ($app) {
+    $Version = $app.Version
+    if (-not $Version -and $app.Folder) { $Version = Get-AsarVersion $app.Folder }
+  }
+}
+if (-not $Version) {
+  # Older T3 Code builds wrote this; current ones don't, so it can be stale.
   $marker = Join-Path $T3State 'desktop-last-started-version'
   if (Test-Path $marker) { $Version = ([IO.File]::ReadAllText($marker)).Trim() }
 }
-if (-not $Version) { Stop-WithFailure "Can't find the installed T3 Code version. Start T3 Code once, or set T3_VERSION." }
+if (-not $Version) { Stop-WithFailure "Can't find the installed T3 Code version. Set T3_APP to its install folder, or T3_VERSION." }
 $Tag = "v$Version"
 
 New-Item -ItemType Directory -Path $Work -Force | Out-Null

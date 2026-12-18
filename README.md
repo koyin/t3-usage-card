@@ -37,7 +37,7 @@ T3 Code's desktop app can load a [custom frontend](https://github.com/pingdotgg/
 
 ### Windows
 
-- Windows 10 or 11 with the T3 Code desktop app, started at least once (the installer reads the version T3 Code last started from `%USERPROFILE%\.t3\userdata`). As on macOS, the version needs a matching release tag.
+- Windows 10 or 11 with the T3 Code desktop app (Nightly, Beta, or stable). The installer finds it through its Windows uninstall entry; for an unusual install, set `T3_APP` to its folder. As on macOS, the version needs a matching release tag.
 - git: `winget install --id Git.Git -e`
 - [Vite+](https://viteplus.dev/guide/): `irm https://vite.plus/ps1 | iex`
 
