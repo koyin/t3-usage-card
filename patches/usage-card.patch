@@ -1,8 +1,8 @@
 diff --git a/apps/web/src/components/sidebar/SidebarChrome.tsx b/apps/web/src/components/sidebar/SidebarChrome.tsx
-index 41d7914b..13dabdb3 100644
+index 28c7d064..5817a3ec 100644
 --- a/apps/web/src/components/sidebar/SidebarChrome.tsx
 +++ b/apps/web/src/components/sidebar/SidebarChrome.tsx
-@@ -38,6 +38,7 @@ import { readIssueListPreferences } from "../issue/issueListPreferences";
+@@ -39,6 +39,7 @@ import { readIssueListPreferences } from "../issue/issueListPreferences";
  import { IssueGlyph } from "../issue/issuePresentation";
  import { isSidebarUtilityPage, useNavigateToMainApp } from "./mainAppLocation";
  import { SidebarThreadUndoNotice } from "./SidebarThreadUndoNotice";
@@ -10,7 +10,7 @@ index 41d7914b..13dabdb3 100644
  import { SidebarHostPressureWarning } from "./SidebarHostPressureWarning";
  import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";
  import { SidebarUpdateArchitectureWarning, SidebarUpdatePill } from "./SidebarUpdatePill";
-@@ -345,6 +346,7 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
+@@ -343,6 +344,7 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
          <SidebarProviderUpdatePill />
          <SidebarUpdateArchitectureWarning />
        </div>
@@ -18,14 +18,12 @@ index 41d7914b..13dabdb3 100644
        <div className={cn(isElectron && "drag-region")}>
          <SidebarUtilityMenu />
        </div>
-     </SidebarFooter>
-   );
 diff --git a/apps/web/src/components/sidebar/SidebarUsageCard.tsx b/apps/web/src/components/sidebar/SidebarUsageCard.tsx
 new file mode 100644
-index 00000000..75115bfb
+index 00000000..efc0d5ca
 --- /dev/null
 +++ b/apps/web/src/components/sidebar/SidebarUsageCard.tsx
-@@ -0,0 +1,1216 @@
+@@ -0,0 +1,1245 @@
 +import { useAtomValue } from "@effect/atom-react";
 +import { mergeAnsweredUsage } from "@t3tools/client-runtime/state/usage-selection";
 +import {
@@ -73,6 +71,7 @@ index 00000000..75115bfb
 +import { useUsage } from "../../state/usage";
 +import { formatUpcomingTimestamp } from "../../timestampFormat";
 +import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
++import { cn } from "../../lib/utils";
 +import { ClaudeAI, OpenAI } from "../Icons";
 +import { providerClients } from "../settings/providerDriverMeta";
 +import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -628,11 +627,18 @@ index 00000000..75115bfb
 +      displayed: usageLimitDisplayPercent(remaining, showUsed),
 +    };
 +  });
-+  const tightest = rows.reduce((worst, row) => {
-+    const rankDiff = TONE_RANK[row.tone] - TONE_RANK[worst.tone];
-+    if (rankDiff !== 0) return rankDiff > 0 ? row : worst;
-+    return row.used > worst.used ? row : worst;
-+  });
++  type Row = (typeof rows)[number];
++  const tightestOf = (candidates: readonly Row[]): Row | undefined =>
++    candidates.reduce<Row | undefined>((worst, row) => {
++      if (worst === undefined) return row;
++      const rankDiff = TONE_RANK[row.tone] - TONE_RANK[worst.tone];
++      if (rankDiff !== 0) return rankDiff > 0 ? row : worst;
++      return row.used > worst.used ? row : worst;
++    }, undefined);
++  // A 5-hour window plus longer ones shows two values: the session, then the tightest longer one.
++  const session = rows.find((row) => row.window.kind === "session");
++  const longer = tightestOf(rows.filter((row) => row !== session));
++  const tightest = tightestOf(rows)!;
 +  const lines = rows.map(({ window, used, remaining, runOut }) => {
 +    const label = window.label;
 +    const base = showUsed
@@ -659,7 +665,7 @@ index 00000000..75115bfb
 +        <div
 +          role="img"
 +          aria-label={[summary.label, ...lines].join(", ")}
-+          className="grid cursor-default grid-cols-[0.75rem_1fr_2.5rem] items-center gap-2 text-xs whitespace-nowrap"
++          className="col-span-full grid cursor-default grid-cols-subgrid items-center text-xs whitespace-nowrap"
 +        />
 +      }
 +    >
@@ -678,7 +684,26 @@ index 00000000..75115bfb
 +          />
 +        ))}
 +      </span>
-+      <span className={toneTextClass(tightest.tone)}>{gt`${{ used: tightest.displayed }}%`}</span>
++      {session !== undefined && longer !== undefined ? (
++        <span className="flex items-baseline justify-end gap-1.5">
++          <span className={cn("min-w-9", toneTextClass(session.tone))}>
++            {gt`${{ used: session.displayed }}%`}
++          </span>
++          <span
++            className={cn(
++              "min-w-7 text-3xs",
++              toneTextClass(longer.tone),
++              longer.tone === "calm" && "text-muted-foreground",
++            )}
++          >
++            {gt`${{ used: longer.displayed }}%`}
++          </span>
++        </span>
++      ) : (
++        <span className={cn("min-w-10", toneTextClass(tightest.tone))}>
++          {gt`${{ used: tightest.displayed }}%`}
++        </span>
++      )}
 +    </SharedTooltipTrigger>
 +  );
 +}
@@ -775,7 +800,7 @@ index 00000000..75115bfb
 +          <div
 +            role="img"
 +            aria-label={ariaLabel}
-+            className="grid cursor-default grid-cols-[0.75rem_1fr_auto] items-center gap-2 text-xs whitespace-nowrap"
++            className="col-span-full grid cursor-default grid-cols-subgrid items-center text-xs whitespace-nowrap"
 +          />
 +        }
 +      >
@@ -1137,10 +1162,12 @@ index 00000000..75115bfb
 +    return (
 +      <div className="flex flex-col gap-2 rounded-lg border border-border bg-card p-2.5 text-sm">
 +        {header}
-+        {limits.map((summary) => (
-+          <CompactLimitRow key={summary.driver} summary={summary} now={now} />
-+        ))}
-+        {unlimitedRows}
++        <div className="grid grid-cols-[0.75rem_1fr_auto] gap-x-2 gap-y-2">
++          {limits.map((summary) => (
++            <CompactLimitRow key={summary.driver} summary={summary} now={now} />
++          ))}
++          {unlimitedRows}
++        </div>
 +      </div>
 +    );
 +  }
