@@ -11,7 +11,16 @@
 #   T3_APP                path to the T3 Code app (default: Nightly, then stable, in /Applications)
 #   T3_USAGE_CARD_HOME    working folder (default: ~/.t3-usage-card)
 set -euo pipefail
-export PATH="$HOME/.local/share/vite-plus/bin:$HOME/.vite-plus/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
+export PATH="$HOME/.local/share/vite-plus/bin:$HOME/.vite-plus/bin:$PATH"
+
+# LaunchAgents do not inherit an interactive shell's nvm selection. Prefer the
+# newest working nvm runtime, and avoid a broken Homebrew Node shadowing it.
+for node_bin in "$HOME"/.nvm/versions/node/v*/bin(NOn); do
+  if "$node_bin/node" --version >/dev/null 2>&1; then
+    export PATH="$node_bin:$PATH"
+    break
+  fi
+done
 
 REPO_DIR="${0:A:h}"
 SCRIPT="${0:A}"
@@ -175,7 +184,11 @@ git -C "$SRC" -c user.name=t3-usage-card -c user.email=t3-usage-card@localhost \
   commit -q --no-verify -m "Usage card for $VERSION"
 
 log "→ Installing dependencies"
-(cd "$SRC" && vp i >/dev/null 2>&1) || fail "Dependency install failed for $VERSION."
+(cd "$SRC" && vp i \
+  --filter '@t3tools/web...' \
+  --filter '@t3tools/monorepo' \
+  --filter '@t3tools/oxlint-plugin-t3code') \
+  || fail "Dependency install failed for $VERSION."
 
 log "→ Adding translations"
 python3 - "$SRC" "$I18N_KEYS" <<'PY' || fail "Couldn't add the card's translations."
@@ -196,8 +209,9 @@ for loc, vals in keys.items():
 PY
 
 log "→ Checking the card against this version"
-(cd "$SRC" && vp run check apps/web/src/components/sidebar/SidebarUsageCard.tsx \
-  apps/web/src/components/sidebar/SidebarChrome.tsx >/dev/null 2>&1) \
+(cd "$SRC" && vp exec effect-tsgo vp check \
+  apps/web/src/components/sidebar/SidebarUsageCard.tsx \
+  apps/web/src/components/sidebar/SidebarChrome.tsx) \
   || fail "Checks fail on T3 Code $VERSION. Your current frontend is unchanged."
 
 log "→ Building"

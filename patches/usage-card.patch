@@ -10,12 +10,14 @@ index 41d7914b..13dabdb3 100644
  import { SidebarHostPressureWarning } from "./SidebarHostPressureWarning";
  import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";
  import { SidebarUpdateArchitectureWarning, SidebarUpdatePill } from "./SidebarUpdatePill";
-@@ -326,6 +327,7 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter() {
+@@ -345,6 +346,7 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
          <SidebarProviderUpdatePill />
          <SidebarUpdateArchitectureWarning />
        </div>
 +      <SidebarUsageCard />
-       <SidebarUtilityMenu />
+       <div className={cn(isElectron && "drag-region")}>
+         <SidebarUtilityMenu />
+       </div>
      </SidebarFooter>
    );
 diff --git a/apps/web/src/components/sidebar/SidebarUsageCard.tsx b/apps/web/src/components/sidebar/SidebarUsageCard.tsx
@@ -23,8 +25,9 @@ new file mode 100644
 index 00000000..75115bfb
 --- /dev/null
 +++ b/apps/web/src/components/sidebar/SidebarUsageCard.tsx
-@@ -0,0 +1,1215 @@
+@@ -0,0 +1,1216 @@
 +import { useAtomValue } from "@effect/atom-react";
++import { mergeAnsweredUsage } from "@t3tools/client-runtime/state/usage-selection";
 +import {
 +  PROVIDER_DISPLAY_NAMES,
 +  type EnvironmentId,
@@ -67,7 +70,7 @@ index 00000000..75115bfb
 +import { appAtomRegistry } from "../../rpc/atomRegistry";
 +import { environmentPresentations } from "../../state/presentation";
 +import { serverEnvironment } from "../../state/server";
-+import { mergeAnsweredUsage, useUsage } from "../../state/usage";
++import { useUsage } from "../../state/usage";
 +import { formatUpcomingTimestamp } from "../../timestampFormat";
 +import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 +import { ClaudeAI, OpenAI } from "../Icons";
