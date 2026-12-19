@@ -20,10 +20,10 @@ index 28c7d064..5817a3ec 100644
        </div>
 diff --git a/apps/web/src/components/sidebar/SidebarUsageCard.tsx b/apps/web/src/components/sidebar/SidebarUsageCard.tsx
 new file mode 100644
-index 00000000..45d2ea45
+index 00000000..cb717f6d
 --- /dev/null
 +++ b/apps/web/src/components/sidebar/SidebarUsageCard.tsx
-@@ -0,0 +1,1213 @@
+@@ -0,0 +1,1286 @@
 +import { useAtomValue } from "@effect/atom-react";
 +import { mergeAnsweredUsage } from "@t3tools/client-runtime/state/usage-selection";
 +import {
@@ -35,12 +35,17 @@ index 00000000..45d2ea45
 +import { environmentIdsKey, usageSummaryInput } from "@t3tools/client-runtime/state/usage";
 +import { useNowMinute } from "../../hooks/useNowMinute";
 +import { useLocalStorage } from "../../hooks/useLocalStorage";
-+import { usePrimarySettings } from "../../hooks/useSettings";
++import {
++  updateClientSettings,
++  useClientSettings,
++  usePrimarySettings,
++} from "../../hooks/useSettings";
 +import { formatCount, formatTokens, makeWindow } from "@t3tools/shared/usageFormat";
 +import {
 +  collectLimitAccounts,
 +  collectLimitPools,
 +  displayLimitWindows,
++  usageLimitDisplayPercent,
 +  type LimitPool,
 +  type LimitPoolWindow,
 +} from "@t3tools/shared/usageLimits";
@@ -424,8 +429,10 @@ index 00000000..45d2ea45
 +  const gt = useGT();
 +  const locale = useLocale();
 +  const m = useMessages();
++  const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
 +  const remaining = Math.max(0, Math.min(100, Math.round(window.remainingPercent)));
 +  const used = 100 - remaining;
++  const displayed = usageLimitDisplayPercent(remaining, showUsed);
 +  const elapsed = windowElapsedPercent(window, now);
 +  const runOut = runOutOf(window, used, now);
 +  const short = windowShortLabel(window, scoped, gt);
@@ -434,9 +441,13 @@ index 00000000..45d2ea45
 +  const resetsIn = next ? formatResetsIn(next.member.window, now, m, "in") : null;
 +  const resetShort = next ? formatResetCountdown(next.at, now, gt) : null;
 +  const label = window.label;
-+  const primaryTip = resetsIn
-+    ? gt`${{ label }}: ${{ used }}% used, ${{ resetsIn }}`
-+    : gt`${{ label }}: ${{ used }}% used`;
++  const primaryTip = showUsed
++    ? resetsIn
++      ? gt`${{ label }}: ${{ used }}% used, ${{ resetsIn }}`
++      : gt`${{ label }}: ${{ used }}% used`
++    : resetsIn
++      ? gt`${{ label }}: ${{ remaining }}% left, ${{ resetsIn }}`
++      : gt`${{ label }}: ${{ remaining }}% left`;
 +  const runOutFormatted = runOut ? formatRunOut(runOut, locale, gt) : null;
 +  const paceTip = runOutFormatted
 +    ? runOut?.session
@@ -482,9 +493,15 @@ index 00000000..45d2ea45
 +        ) : (
 +          <span className="truncate text-muted-foreground tabular-nums">{short}</span>
 +        )}
-+        <LimitBar used={used} elapsed={elapsed} color={color} />
++        <LimitBar
++          displayed={displayed}
++          used={used}
++          elapsed={elapsed}
++          showUsed={showUsed}
++          color={color}
++        />
 +        <span className="flex shrink-0 items-center gap-1.5">
-+          <span className={`${percentTextClass(used)} w-9`}>{gt`${{ used }}%`}</span>
++          <span className={`${percentTextClass(used)} w-9`}>{gt`${{ used: displayed }}%`}</span>
 +          <span
 +            aria-hidden
 +            className={
@@ -508,25 +525,30 @@ index 00000000..45d2ea45
 +}
 +
 +function LimitBar({
++  displayed,
 +  used,
 +  color,
 +  elapsed = null,
++  showUsed = true,
 +  compact = false,
 +}: {
++  readonly displayed: number;
 +  readonly used: number;
 +  readonly color: string;
 +  readonly elapsed?: number | null;
++  readonly showUsed?: boolean;
 +  readonly compact?: boolean;
 +}) {
-+  // The solid bar is always what was used. Hatching in a lighter provider color after it marks the
-+  // margin up to an even pace; running ahead draws nothing, the provider line says when it would
-+  // block instead. Both ends are rounded like a full bar: the hatching runs from 0 under the
-+  // solid bar, so the solid bar's rounded tip sits cleanly on it.
-+  const margin = elapsed !== null && elapsed > used + 1 ? elapsed : 0;
++  // The solid bar shows what the limit reports (used, or left). In Used mode, hatching in a
++  // lighter provider color marks the margin up to an even pace; running ahead draws nothing, the
++  // provider line says when it would block instead. Both ends are rounded like a full bar: the
++  // hatching runs from 0 under the solid bar, so the solid bar's rounded tip sits cleanly on it.
++  const solid = showUsed ? used : displayed;
++  const margin = showUsed && elapsed !== null && elapsed > used + 1 ? elapsed : 0;
 +
 +  // A fill as wide as its track renders a pixel short at fractional zoom: a full bar paints the
 +  // track itself instead.
-+  const full = used >= 100;
++  const full = solid >= 100;
 +  const bar = (
 +    <span
 +      style={full ? { backgroundColor: color } : undefined}
@@ -542,10 +564,10 @@ index 00000000..45d2ea45
 +          style={{ width: `${margin}%`, backgroundImage: marginHatch(color) }}
 +        />
 +      ) : null}
-+      {used > 0 && !full ? (
++      {solid > 0 && !full ? (
 +        <span
 +          className="absolute inset-y-0 left-0 rounded-full"
-+          style={{ width: `${used}%`, backgroundColor: color }}
++          style={{ width: `${solid}%`, backgroundColor: color }}
 +        />
 +      ) : null}
 +    </span>
@@ -582,18 +604,22 @@ index 00000000..45d2ea45
 +}) {
 +  const gt = useGT();
 +  const locale = useLocale();
++  const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
 +  const color = driverColor(summary.driver);
 +  const rows = summary.windows.map((window) => {
-+    const used = 100 - Math.max(0, Math.min(100, Math.round(window.remainingPercent)));
++    const remaining = Math.max(0, Math.min(100, Math.round(window.remainingPercent)));
++    const used = 100 - remaining;
 +    const elapsed = windowElapsedPercent(window, now);
 +    const tone = paceToneOf(used, elapsed, window.kind);
 +    const runOut = runOutOf(window, used, now);
 +    return {
 +      window,
++      remaining,
 +      used,
 +      elapsed,
 +      tone,
 +      runOut,
++      displayed: usageLimitDisplayPercent(remaining, showUsed),
 +    };
 +  });
 +  type Row = (typeof rows)[number];
@@ -608,9 +634,11 @@ index 00000000..45d2ea45
 +  const session = rows.find((row) => row.window.kind === "session");
 +  const longer = tightestOf(rows.filter((row) => row !== session));
 +  const tightest = tightestOf(rows)!;
-+  const lines = rows.map(({ window, used, runOut }) => {
++  const lines = rows.map(({ window, used, remaining, runOut }) => {
 +    const label = window.label;
-+    const base = gt`${{ label }}: ${{ used }}% used`;
++    const base = showUsed
++      ? gt`${{ label }}: ${{ used }}% used`
++      : gt`${{ label }}: ${{ remaining }}% left`;
 +    if (!runOut) return base;
 +    const when = formatRunOut(runOut, locale, gt).short;
 +    return `${base} · ⚠ ${when}`;
@@ -641,8 +669,10 @@ index 00000000..45d2ea45
 +        {rows.map((row) => (
 +          <LimitBar
 +            key={row.window.id}
++            displayed={row.displayed}
 +            used={row.used}
 +            elapsed={row.elapsed}
++            showUsed={showUsed}
 +            color={color}
 +            compact
 +          />
@@ -651,7 +681,7 @@ index 00000000..45d2ea45
 +      {session !== undefined && longer !== undefined ? (
 +        <span className="flex items-baseline justify-end gap-1.5">
 +          <span className={cn("min-w-9", percentTextClass(session.used))}>
-+            {gt`${{ used: session.used }}%`}
++            {gt`${{ used: session.displayed }}%`}
 +          </span>
 +          <span
 +            className={cn(
@@ -660,12 +690,12 @@ index 00000000..45d2ea45
 +              longer.used < USED_ALERT_PERCENT && "text-muted-foreground",
 +            )}
 +          >
-+            {gt`${{ used: longer.used }}%`}
++            {gt`${{ used: longer.displayed }}%`}
 +          </span>
 +        </span>
 +      ) : (
 +        <span className={cn("min-w-10", percentTextClass(tightest.used))}>
-+          {gt`${{ used: tightest.used }}%`}
++          {gt`${{ used: tightest.displayed }}%`}
 +        </span>
 +      )}
 +    </SharedTooltipTrigger>
@@ -816,7 +846,7 @@ index 00000000..45d2ea45
 +        }
 +      >
 +        <ProviderMark driver={presentation.driverKind} displayName={presentation.label} />
-+        <LimitBar used={fill} color={color} compact />
++        <LimitBar displayed={fill} used={fill} color={color} compact />
 +        <span className="min-w-10 text-right tabular-nums">{displayValue}</span>
 +      </SharedTooltipTrigger>
 +    );
@@ -845,7 +875,7 @@ index 00000000..45d2ea45
 +        <span className="flex items-center text-muted-foreground">
 +          <InfinityIcon aria-hidden className="size-3.5" />
 +        </span>
-+        <LimitBar used={fill} color={color} />
++        <LimitBar displayed={fill} used={fill} color={color} />
 +        <span className="min-w-10 text-right tabular-nums">{displayValue}</span>
 +      </SharedTooltipTrigger>
 +    </div>
@@ -888,6 +918,43 @@ index 00000000..45d2ea45
 +        className={optionClass(metric === "tokens")}
 +      >
 +        {gt({ context: "usage shown as token count, short" })`Tok`}
++      </button>
++    </div>
++  );
++}
++
++/** Shows limits as the share used or the share left; it is T3's own setting, so every view follows. */
++function LimitModeToggle() {
++  const gt = useGT();
++  const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
++  const choose = (value: boolean) => {
++    if (value !== showUsed) void updateClientSettings({ usageLimitsShowUsed: value });
++  };
++  const optionClass = (active: boolean) =>
++    active
++      ? "rounded-sm bg-card px-1.5 text-foreground shadow-xs ring-1 ring-border/60 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
++      : "rounded-sm px-1.5 text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset";
++  return (
++    <div
++      role="group"
++      aria-label={gt`Show limits as`}
++      className="flex shrink-0 items-center rounded-md bg-muted p-0.5 text-xs ring-1 ring-border/40"
++    >
++      <button
++        type="button"
++        aria-pressed={showUsed}
++        onClick={() => choose(true)}
++        className={optionClass(showUsed)}
++      >
++        {gt({ context: "usage limits shown as the share consumed" })`Used`}
++      </button>
++      <button
++        type="button"
++        aria-pressed={!showUsed}
++        onClick={() => choose(false)}
++        className={optionClass(!showUsed)}
++      >
++        {gt({ context: "usage limits shown as the share remaining" })`Left`}
 +      </button>
 +    </div>
 +  );
@@ -1228,6 +1295,12 @@ index 00000000..45d2ea45
 +      {limits.length > 0 || unlimited.length > 0 ? (
 +        <>
 +          {canReadSpend ? <div className="h-px bg-border" /> : null}
++          <div className="flex items-center gap-2">
++            <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
++              {canReadSpend ? gt`Limits` : null}
++            </span>
++            <LimitModeToggle />
++          </div>
 +          {limits.map((summary) => (
 +            <LimitBlock key={summary.driver} summary={summary} now={now} />
 +          ))}
