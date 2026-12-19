@@ -23,16 +23,7 @@
     "329a7924ba27c9f2": "Show spending by service",
     "d41529142c4715ce": "Hide spending by service",
     "f0e934100e621631": "Today",
-    "aa00afb73a01be29": [
-      [
-        "amount"
-      ],
-      " over 7 days"
-    ],
     "58038ece37f3e0f4": "1mo",
-    "48995276100b4977": "Show limits as",
-    "308f8fdc9489fa06": "Used",
-    "94a967c066908240": "Left",
     "be72ca9b81844035": "Detailed view",
     "9d6426f1f7393963": "Compact view",
     "19d5090a3c233afe": "Show usage as",
@@ -161,7 +152,15 @@
         "hours"
       ],
       "h"
-    ]
+    ],
+    "7190b03bdae00e84": [
+      "At this pace, runs out around ",
+      [
+        "clock"
+      ],
+      " before reset"
+    ],
+    "f5a517fb4bad7b56": "blocked"
   },
   "fr": {
     "46abdabeb96abccd": [
@@ -187,16 +186,7 @@
     "329a7924ba27c9f2": "Afficher les dépenses par service",
     "d41529142c4715ce": "Masquer les dépenses par service",
     "f0e934100e621631": "Aujourd’hui",
-    "aa00afb73a01be29": [
-      [
-        "amount"
-      ],
-      " sur 7 jours"
-    ],
     "58038ece37f3e0f4": "1 mois",
-    "48995276100b4977": "Afficher les limites en",
-    "308f8fdc9489fa06": "Utilisé",
-    "94a967c066908240": "Restant",
     "be72ca9b81844035": "Vue détaillée",
     "9d6426f1f7393963": "Vue compacte",
     "19d5090a3c233afe": "Afficher l’usage en",
@@ -326,6 +316,14 @@
         "hours"
       ],
       "h"
-    ]
+    ],
+    "7190b03bdae00e84": [
+      "À ce rythme, à court vers ",
+      [
+        "clock"
+      ],
+      " avant la remise à zéro"
+    ],
+    "f5a517fb4bad7b56": "bloqué"
   }
 }
