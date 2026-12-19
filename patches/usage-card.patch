@@ -20,10 +20,10 @@ index 28c7d064..5817a3ec 100644
        </div>
 diff --git a/apps/web/src/components/sidebar/SidebarUsageCard.tsx b/apps/web/src/components/sidebar/SidebarUsageCard.tsx
 new file mode 100644
-index 00000000..efc0d5ca
+index 00000000..45d2ea45
 --- /dev/null
 +++ b/apps/web/src/components/sidebar/SidebarUsageCard.tsx
-@@ -0,0 +1,1245 @@
+@@ -0,0 +1,1213 @@
 +import { useAtomValue } from "@effect/atom-react";
 +import { mergeAnsweredUsage } from "@t3tools/client-runtime/state/usage-selection";
 +import {
@@ -35,17 +35,12 @@ index 00000000..efc0d5ca
 +import { environmentIdsKey, usageSummaryInput } from "@t3tools/client-runtime/state/usage";
 +import { useNowMinute } from "../../hooks/useNowMinute";
 +import { useLocalStorage } from "../../hooks/useLocalStorage";
-+import {
-+  updateClientSettings,
-+  useClientSettings,
-+  usePrimarySettings,
-+} from "../../hooks/useSettings";
++import { usePrimarySettings } from "../../hooks/useSettings";
 +import { formatCount, formatTokens, makeWindow } from "@t3tools/shared/usageFormat";
 +import {
 +  collectLimitAccounts,
 +  collectLimitPools,
 +  displayLimitWindows,
-+  usageLimitDisplayPercent,
 +  type LimitPool,
 +  type LimitPoolWindow,
 +} from "@t3tools/shared/usageLimits";
@@ -85,20 +80,16 @@ index 00000000..efc0d5ca
 +const UsageCardMetric = Schema.Literals(["cost", "tokens"]);
 +type UsageCardMetric = typeof UsageCardMetric.Type;
 +
-+/** Pace thresholds (from claude-mods): ahead of the clock turns amber; >15 pts ahead or ≥90% turns red. */
++/** Pace tightness (from claude-mods), used to pick which limit the compact row reports. */
 +type PaceTone = "calm" | "fast" | "alert";
 +
 +const PACE_ALERT_POINTS = 15;
 +const USED_ALERT_PERCENT = 90;
 +const FALLBACK_HOT_PERCENT = 80;
-+const RUN_OUT_MIN_ELAPSED_MS = 24 * 60 * 60_000;
 +const RUN_OUT_MIN_USED = 15;
-+const URGENT_RUN_OUT_MS = 24 * 60 * 60_000;
-+
-+const TONE_COLORS: Readonly<Record<Exclude<PaceTone, "calm">, string>> = {
-+  fast: "var(--warning)",
-+  alert: "var(--destructive)",
-+};
++/** Run-out warning thresholds: weekly windows wait a day, 5-hour windows half an hour. */
++const WEEKLY_RUN_OUT = { minElapsedMs: 24 * 60 * 60_000, urgentMs: 24 * 60 * 60_000 };
++const SESSION_RUN_OUT = { minElapsedMs: 30 * 60_000, urgentMs: 60 * 60_000 };
 +
 +const TONE_RANK: Readonly<Record<PaceTone, number>> = {
 +  calm: 0,
@@ -106,15 +97,11 @@ index 00000000..efc0d5ca
 +  alert: 2,
 +};
 +
-+function toneTextClass(tone: PaceTone): string {
-+  switch (tone) {
-+    case "alert":
-+      return "text-right font-medium text-destructive tabular-nums";
-+    case "fast":
-+      return "text-right font-medium text-warning-foreground tabular-nums";
-+    default:
-+      return "text-right tabular-nums";
-+  }
++/** Bars keep the provider color; only a nearly spent limit turns its percentage red. */
++function percentTextClass(used: number): string {
++  return used >= USED_ALERT_PERCENT
++    ? "text-right font-medium text-destructive tabular-nums"
++    : "text-right tabular-nums";
 +}
 +
 +function defaultWindowMinutes(kind: LimitPoolWindow["kind"]): number | undefined {
@@ -157,28 +144,33 @@ index 00000000..efc0d5ca
 +  return "calm";
 +}
 +
-+interface WeeklyRunOut {
++interface RunOut {
 +  readonly at: number;
 +  readonly urgent: boolean;
++  /** 5-hour windows name a clock time; weekly windows name a day. */
++  readonly session: boolean;
 +}
 +
-+function weeklyRunOutOf(window: LimitPoolWindow, used: number, now: number): WeeklyRunOut | null {
-+  if (window.kind !== "weekly") return null;
++/** When this window's pace so far would empty the limit before its reset, if it would. */
++function runOutOf(window: LimitPoolWindow, used: number, now: number): RunOut | null {
++  if (window.kind !== "weekly" && window.kind !== "session") return null;
++  const session = window.kind === "session";
++  const rule = session ? SESSION_RUN_OUT : WEEKLY_RUN_OUT;
 +  const next = window.resets.find((reset) => reset.at > now);
 +  if (next === undefined) return null;
-+  const spanMs = (windowMinutes(window) ?? 7 * 1440) * 60_000;
++  const spanMs = (windowMinutes(window) ?? (session ? 5 * 60 : 7 * 1440)) * 60_000;
 +  const elapsedMs = spanMs - (next.at - now);
-+  if (elapsedMs < RUN_OUT_MIN_ELAPSED_MS || used < RUN_OUT_MIN_USED || used >= 100) return null;
++  if (elapsedMs < rule.minElapsedMs || used < RUN_OUT_MIN_USED || used >= 100) return null;
 +  const runOutAt = now + ((100 - used) / used) * elapsedMs;
 +  if (runOutAt >= next.at) return null;
-+  return { at: runOutAt, urgent: runOutAt - now <= URGENT_RUN_OUT_MS };
++  return { at: runOutAt, urgent: runOutAt - now <= rule.urgentMs, session };
 +}
 +
 +function formatRunOutDayPart(
 +  at: number,
 +  locale: string,
 +  gt: ReturnType<typeof useGT>,
-+): { readonly short: string; readonly clock: string } {
++): { readonly short: string; readonly clock: string; readonly day: string } {
 +  const date = new Date(at);
 +  const hour = date.getHours();
 +  const part =
@@ -198,7 +190,22 @@ index 00000000..efc0d5ca
 +    weekday = new Intl.DateTimeFormat("en-US", { weekday: "short" }).format(date);
 +    clock = new Intl.DateTimeFormat("en-US", { hour: "2-digit", minute: "2-digit" }).format(date);
 +  }
-+  return { short: `${weekday} ${part}`, clock };
++  return { short: `${weekday} ${part}`, clock, day: weekday };
++}
++
++/**
++ * A 5-hour window runs out within hours: its warning names the clock time, not the day.
++ * `day` is the narrow form shown on the provider line ("sam." or "15:19").
++ */
++function formatRunOut(
++  runOut: RunOut,
++  locale: string,
++  gt: ReturnType<typeof useGT>,
++): { readonly short: string; readonly clock: string; readonly day: string } {
++  const formatted = formatRunOutDayPart(runOut.at, locale, gt);
++  return runOut.session
++    ? { short: formatted.clock, clock: formatted.clock, day: formatted.clock }
++    : formatted;
 +}
 +
 +/** Each service's own brand colour; Antigravity shows Gemini's blue, the model whose limits it reports. */
@@ -377,6 +384,32 @@ index 00000000..efc0d5ca
 +  })`${{ days }}d ${{ hours: remHours }}h`;
 +}
 +
++/** The row's short label: the scope of a per-model limit ("Fable"), else the window length. */
++function windowShortLabel(
++  window: LimitPoolWindow,
++  scoped: boolean,
++  gt: ReturnType<typeof useGT>,
++): string {
++  const minutes = windowMinutes(window);
++  const scope =
++    scoped && window.label.includes(" · ") ? window.label.split(" · ").slice(1).join(" · ") : null;
++  return scope !== null
++    ? scope
++    : minutes !== undefined && minutes < 24 * 60
++      ? gt({
++          context: "usage limit window length, short",
++        })`${{ hours: Math.round(minutes / 60) }}h`
++      : minutes !== undefined
++        ? gt({
++            context: "usage limit window length, short",
++          })`${{ days: Math.round(minutes / 1440) }}d`
++        : window.kind === "weekly"
++          ? gt({ context: "usage limit window length, short" })`7d`
++          : window.kind === "monthly"
++            ? gt({ context: "usage limit window length, short" })`1mo`
++            : gt({ context: "usage limit window length, short" })`5h`;
++}
++
 +function WindowRow({
 +  window,
 +  now,
@@ -391,47 +424,24 @@ index 00000000..efc0d5ca
 +  const gt = useGT();
 +  const locale = useLocale();
 +  const m = useMessages();
-+  const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
 +  const remaining = Math.max(0, Math.min(100, Math.round(window.remainingPercent)));
 +  const used = 100 - remaining;
-+  const displayed = usageLimitDisplayPercent(remaining, showUsed);
 +  const elapsed = windowElapsedPercent(window, now);
-+  const tone = paceToneOf(used, elapsed, window.kind);
-+  const runOut = weeklyRunOutOf(window, used, now);
-+  const minutes = windowMinutes(window);
-+  const scope =
-+    scoped && window.label.includes(" · ") ? window.label.split(" · ").slice(1).join(" · ") : null;
-+  const short =
-+    scope !== null
-+      ? scope
-+      : minutes !== undefined && minutes < 24 * 60
-+        ? gt({
-+            context: "usage limit window length, short",
-+          })`${{ hours: Math.round(minutes / 60) }}h`
-+        : minutes !== undefined
-+          ? gt({
-+              context: "usage limit window length, short",
-+            })`${{ days: Math.round(minutes / 1440) }}d`
-+          : window.kind === "weekly"
-+            ? gt({ context: "usage limit window length, short" })`7d`
-+            : window.kind === "monthly"
-+              ? gt({ context: "usage limit window length, short" })`1mo`
-+              : gt({ context: "usage limit window length, short" })`5h`;
++  const runOut = runOutOf(window, used, now);
++  const short = windowShortLabel(window, scoped, gt);
 +  // Resets are sorted by time but not filtered: a stale account can sit first.
 +  const next = window.resets.find((reset) => reset.at > now) ?? window.resets.at(-1);
 +  const resetsIn = next ? formatResetsIn(next.member.window, now, m, "in") : null;
 +  const resetShort = next ? formatResetCountdown(next.at, now, gt) : null;
 +  const label = window.label;
-+  const primaryTip = showUsed
-+    ? resetsIn
-+      ? gt`${{ label }}: ${{ used }}% used, ${{ resetsIn }}`
-+      : gt`${{ label }}: ${{ used }}% used`
-+    : resetsIn
-+      ? gt`${{ label }}: ${{ remaining }}% left, ${{ resetsIn }}`
-+      : gt`${{ label }}: ${{ remaining }}% left`;
-+  const runOutFormatted = runOut ? formatRunOutDayPart(runOut.at, locale, gt) : null;
++  const primaryTip = resetsIn
++    ? gt`${{ label }}: ${{ used }}% used, ${{ resetsIn }}`
++    : gt`${{ label }}: ${{ used }}% used`;
++  const runOutFormatted = runOut ? formatRunOut(runOut, locale, gt) : null;
 +  const paceTip = runOutFormatted
-+    ? gt`At this pace, runs out ${{ when: runOutFormatted.short }} (~${{ clock: runOutFormatted.clock }}) before reset`
++    ? runOut?.session
++      ? gt`At this pace, runs out around ${{ clock: runOutFormatted.clock }} before reset`
++      : gt`At this pace, runs out ${{ when: runOutFormatted.short }} (~${{ clock: runOutFormatted.clock }}) before reset`
 +    : window.kind === "weekly" && next !== undefined && next.at > now && remaining > 0
 +      ? gt`~${{ perDay: Math.round(remaining / Math.max(1, (next.at - now) / (24 * 60 * 60_000))) }}%/day left until reset`
 +      : null;
@@ -454,21 +464,27 @@ index 00000000..efc0d5ca
 +          <div
 +            role="img"
 +            aria-label={ariaLabel}
-+            className="grid cursor-default grid-cols-[2.5rem_1fr_auto] items-center gap-1.5 text-xs whitespace-nowrap"
++            className="grid h-4 cursor-default grid-cols-[2.5rem_1fr_auto] items-center gap-1.5 text-xs whitespace-nowrap"
 +          />
 +        }
 +      >
-+        <span className="truncate text-muted-foreground tabular-nums">{short}</span>
-+        <LimitBar
-+          displayed={displayed}
-+          used={used}
-+          elapsed={elapsed}
-+          tone={tone}
-+          showUsed={showUsed}
-+          color={color}
-+        />
++        {runOut ? (
++          <span
++            className={
++              runOut.urgent
++                ? "flex min-w-0 items-center gap-0.5 text-destructive tabular-nums"
++                : "flex min-w-0 items-center gap-0.5 text-warning-foreground tabular-nums"
++            }
++          >
++            <TriangleAlertIcon aria-hidden className="size-2.5 shrink-0" />
++            <span className="truncate">{short}</span>
++          </span>
++        ) : (
++          <span className="truncate text-muted-foreground tabular-nums">{short}</span>
++        )}
++        <LimitBar used={used} elapsed={elapsed} color={color} />
 +        <span className="flex shrink-0 items-center gap-1.5">
-+          <span className={`${toneTextClass(tone)} w-9`}>{gt`${{ used: displayed }}%`}</span>
++          <span className={`${percentTextClass(used)} w-9`}>{gt`${{ used }}%`}</span>
 +          <span
 +            aria-hidden
 +            className={
@@ -480,106 +496,63 @@ index 00000000..efc0d5ca
 +          </span>
 +        </span>
 +      </SharedTooltipTrigger>
-+      {runOut && runOutFormatted ? (
-+        <div
-+          className={
-+            runOut.urgent
-+              ? "flex items-center justify-end gap-1 text-2xs leading-tight text-destructive tabular-nums"
-+              : "flex items-center justify-end gap-1 text-2xs leading-tight text-warning-foreground tabular-nums"
-+          }
-+        >
-+          <TriangleAlertIcon aria-hidden className="size-2.5 shrink-0" />
-+          <span>{runOutFormatted.short}</span>
-+        </div>
-+      ) : null}
 +    </div>
 +  );
 +}
 +
++/** Margin hatching: a lighter stripe of the provider's own color, since the margin is still its limit. */
++function marginHatch(color: string): string {
++  const stripe = `color-mix(in srgb, ${color} 55%, transparent)`;
++  const gap = `color-mix(in srgb, ${color} 15%, transparent)`;
++  return `repeating-linear-gradient(-45deg, ${stripe} 0 2px, ${gap} 2px 5px)`;
++}
++
 +function LimitBar({
-+  displayed,
 +  used,
 +  color,
 +  elapsed = null,
-+  tone = "calm",
-+  showUsed = true,
 +  compact = false,
 +}: {
-+  readonly displayed: number;
 +  readonly used: number;
 +  readonly color: string;
 +  readonly elapsed?: number | null;
-+  readonly tone?: PaceTone;
-+  readonly showUsed?: boolean;
 +  readonly compact?: boolean;
 +}) {
-+  const fillColor = tone === "calm" ? color : TONE_COLORS[tone];
-+  const bar = showUsed ? used : displayed;
-+  const clock = elapsed === null ? null : showUsed ? elapsed : 100 - elapsed;
++  // The solid bar is always what was used. Hatching in a lighter provider color after it marks the
++  // margin up to an even pace; running ahead draws nothing, the provider line says when it would
++  // block instead. Both ends are rounded like a full bar: the hatching runs from 0 under the
++  // solid bar, so the solid bar's rounded tip sits cleanly on it.
++  const margin = elapsed !== null && elapsed > used + 1 ? elapsed : 0;
 +
-+  let solidEnd = bar;
-+  let hatchLeft = 0;
-+  let hatchWidth = 0;
-+  let hatchBackground: string | null = null;
-+
-+  if (clock !== null) {
-+    if (showUsed) {
-+      if (clock > bar + 1) {
-+        // Behind the clock: grey hatching after the solid bar shows remaining pace margin.
-+        solidEnd = bar;
-+        hatchLeft = bar;
-+        hatchWidth = clock - bar;
-+        hatchBackground =
-+          "repeating-linear-gradient(-45deg, rgba(127,127,127,0.5) 0 2px, rgba(127,127,127,0.14) 2px 5px)";
-+      } else if (bar > clock + 1) {
-+        // Ahead of the clock: toned hatching inside the bar highlights usage above pace.
-+        solidEnd = clock;
-+        hatchLeft = clock;
-+        hatchWidth = bar - clock;
-+        hatchBackground = `repeating-linear-gradient(-45deg, ${fillColor} 0 2px, color-mix(in srgb, ${fillColor} 28%, transparent) 2px 5px)`;
-+      }
-+    } else if (bar > clock + 1) {
-+      // Remaining mode with margin: hatched cap shows extra quota left above time left.
-+      solidEnd = clock;
-+      hatchLeft = clock;
-+      hatchWidth = bar - clock;
-+      hatchBackground = `repeating-linear-gradient(-45deg, ${fillColor} 0 2px, color-mix(in srgb, ${fillColor} 28%, transparent) 2px 5px)`;
-+    } else if (clock > bar + 1) {
-+      // Remaining mode behind schedule: grey hatching shows the missing pace without faking remaining quota.
-+      solidEnd = bar;
-+      hatchLeft = bar;
-+      hatchWidth = clock - bar;
-+      hatchBackground =
-+        "repeating-linear-gradient(-45deg, rgba(127,127,127,0.45) 0 2px, rgba(127,127,127,0.12) 2px 5px)";
-+    }
-+  }
-+
-+  return (
++  // A fill as wide as its track renders a pixel short at fractional zoom: a full bar paints the
++  // track itself instead.
++  const full = used >= 100;
++  const bar = (
 +    <span
++      style={full ? { backgroundColor: color } : undefined}
 +      className={
 +        compact
-+          ? "relative block h-[4px] shrink-0 transform-gpu overflow-hidden rounded-full bg-muted"
-+          : "relative block h-[5px] shrink-0 transform-gpu overflow-hidden rounded-full bg-muted"
++          ? "relative block h-[4px] shrink-0 transform-gpu overflow-hidden rounded-full bg-foreground/7"
++          : "relative block h-[5px] shrink-0 transform-gpu overflow-hidden rounded-full bg-foreground/7"
 +      }
 +    >
-+      {solidEnd > 0 ? (
++      {margin > 0 ? (
 +        <span
-+          className="absolute inset-y-0 left-0"
-+          style={{ width: `${solidEnd}%`, backgroundColor: fillColor }}
++          className="absolute inset-y-0 left-0 rounded-full"
++          style={{ width: `${margin}%`, backgroundImage: marginHatch(color) }}
 +        />
 +      ) : null}
-+      {hatchWidth > 0 && hatchBackground !== null ? (
++      {used > 0 && !full ? (
 +        <span
-+          className="absolute inset-y-0"
-+          style={{
-+            left: `${hatchLeft}%`,
-+            width: `${hatchWidth}%`,
-+            backgroundImage: hatchBackground,
-+          }}
++          className="absolute inset-y-0 left-0 rounded-full"
++          style={{ width: `${used}%`, backgroundColor: color }}
 +        />
 +      ) : null}
 +    </span>
 +  );
++  // Centring a 5px bar in a 16px row lands on a half pixel, which each row rounds its own way:
++  // a fixed 16px slot puts the bar on a whole pixel so every bar renders the same height.
++  return compact ? bar : <span className="block h-4 pt-1.25">{bar}</span>;
 +}
 +
 +/** Auto-scaling power-of-10 token milestone (100K, 1M, 10M, …) for providers without rate limits. */
@@ -609,22 +582,18 @@ index 00000000..efc0d5ca
 +}) {
 +  const gt = useGT();
 +  const locale = useLocale();
-+  const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
 +  const color = driverColor(summary.driver);
 +  const rows = summary.windows.map((window) => {
-+    const remaining = Math.max(0, Math.min(100, Math.round(window.remainingPercent)));
-+    const used = 100 - remaining;
++    const used = 100 - Math.max(0, Math.min(100, Math.round(window.remainingPercent)));
 +    const elapsed = windowElapsedPercent(window, now);
 +    const tone = paceToneOf(used, elapsed, window.kind);
-+    const runOut = weeklyRunOutOf(window, used, now);
++    const runOut = runOutOf(window, used, now);
 +    return {
 +      window,
-+      remaining,
 +      used,
 +      elapsed,
 +      tone,
 +      runOut,
-+      displayed: usageLimitDisplayPercent(remaining, showUsed),
 +    };
 +  });
 +  type Row = (typeof rows)[number];
@@ -639,13 +608,11 @@ index 00000000..efc0d5ca
 +  const session = rows.find((row) => row.window.kind === "session");
 +  const longer = tightestOf(rows.filter((row) => row !== session));
 +  const tightest = tightestOf(rows)!;
-+  const lines = rows.map(({ window, used, remaining, runOut }) => {
++  const lines = rows.map(({ window, used, runOut }) => {
 +    const label = window.label;
-+    const base = showUsed
-+      ? gt`${{ label }}: ${{ used }}% used`
-+      : gt`${{ label }}: ${{ remaining }}% left`;
++    const base = gt`${{ label }}: ${{ used }}% used`;
 +    if (!runOut) return base;
-+    const when = formatRunOutDayPart(runOut.at, locale, gt).short;
++    const when = formatRunOut(runOut, locale, gt).short;
 +    return `${base} · ⚠ ${when}`;
 +  });
 +  return (
@@ -674,11 +641,8 @@ index 00000000..efc0d5ca
 +        {rows.map((row) => (
 +          <LimitBar
 +            key={row.window.id}
-+            displayed={row.displayed}
 +            used={row.used}
 +            elapsed={row.elapsed}
-+            tone={row.tone}
-+            showUsed={showUsed}
 +            color={color}
 +            compact
 +          />
@@ -686,22 +650,22 @@ index 00000000..efc0d5ca
 +      </span>
 +      {session !== undefined && longer !== undefined ? (
 +        <span className="flex items-baseline justify-end gap-1.5">
-+          <span className={cn("min-w-9", toneTextClass(session.tone))}>
-+            {gt`${{ used: session.displayed }}%`}
++          <span className={cn("min-w-9", percentTextClass(session.used))}>
++            {gt`${{ used: session.used }}%`}
 +          </span>
 +          <span
 +            className={cn(
 +              "min-w-7 text-3xs",
-+              toneTextClass(longer.tone),
-+              longer.tone === "calm" && "text-muted-foreground",
++              percentTextClass(longer.used),
++              longer.used < USED_ALERT_PERCENT && "text-muted-foreground",
 +            )}
 +          >
-+            {gt`${{ used: longer.displayed }}%`}
++            {gt`${{ used: longer.used }}%`}
 +          </span>
 +        </span>
 +      ) : (
-+        <span className={cn("min-w-10", toneTextClass(tightest.tone))}>
-+          {gt`${{ used: tightest.displayed }}%`}
++        <span className={cn("min-w-10", percentTextClass(tightest.used))}>
++          {gt`${{ used: tightest.used }}%`}
 +        </span>
 +      )}
 +    </SharedTooltipTrigger>
@@ -709,8 +673,27 @@ index 00000000..efc0d5ca
 +}
 +
 +function LimitBlock({ summary, now }: { readonly summary: LimitSummary; readonly now: number }) {
++  const gt = useGT();
++  const locale = useLocale();
 +  const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
 +  const m = useMessages();
++  // Run-outs sit on the provider's line so rows never grow: "blocked › 5h → 15:15 · 7d → Sat", in the
++  // rows' order, each warned row marking its own label. They take the reset clock's room; every
++  // row still shows its own countdown.
++  const warnings = summary.windows.flatMap((window) => {
++    const used = 100 - Math.max(0, Math.min(100, Math.round(window.remainingPercent)));
++    const runOut = runOutOf(window, used, now);
++    if (runOut === null) return [];
++    const label = windowShortLabel(window, summary.scopedIds.has(window.id), gt);
++    return [
++      {
++        id: window.id,
++        urgent: runOut.urgent,
++        label,
++        when: formatRunOut(runOut, locale, gt).day,
++      },
++    ];
++  });
 +  const nextReset = summary.windows
 +    .flatMap((window) => window.resets)
 +    .filter((reset) => reset.at > now)
@@ -736,7 +719,35 @@ index 00000000..efc0d5ca
 +      <div className="flex min-w-0 items-center gap-1.5">
 +        <ProviderMark driver={summary.driver} displayName={summary.displayName} />
 +        <span className="min-w-12 flex-1 truncate">{summary.label}</span>
-+        {resetAt ? (
++        {warnings.length > 0 ? (
++          <span className="flex shrink-0 items-center gap-1 text-2xs text-muted-foreground">
++            {gt({ context: "usage limits will block you at these times, very short" })`blocked`}
++            <span aria-hidden>›</span>
++          </span>
++        ) : null}
++        {warnings.map((warning, index) => (
++          <span key={warning.id} className="flex shrink-0 items-center gap-1 text-2xs tabular-nums">
++            {index > 0 ? (
++              <span aria-hidden className="text-muted-foreground">
++                ·
++              </span>
++            ) : null}
++            <span
++              className={
++                warning.urgent
++                  ? "flex items-center gap-0.5 text-destructive"
++                  : "flex items-center gap-0.5 text-warning-foreground"
++              }
++            >
++              {warning.label}
++              <span aria-hidden className="text-muted-foreground">
++                →
++              </span>
++              {warning.when}
++            </span>
++          </span>
++        ))}
++        {resetAt && warnings.length === 0 ? (
 +          <span className="flex min-w-0 items-center gap-0.5 text-xs text-muted-foreground tabular-nums">
 +            {sameDay ? <RotateCcwIcon aria-hidden className="size-2.5 shrink-0" /> : null}
 +            <span className="truncate">{resetAt}</span>
@@ -805,7 +816,7 @@ index 00000000..efc0d5ca
 +        }
 +      >
 +        <ProviderMark driver={presentation.driverKind} displayName={presentation.label} />
-+        <LimitBar displayed={fill} used={fill} color={color} compact />
++        <LimitBar used={fill} color={color} compact />
 +        <span className="min-w-10 text-right tabular-nums">{displayValue}</span>
 +      </SharedTooltipTrigger>
 +    );
@@ -827,14 +838,14 @@ index 00000000..efc0d5ca
 +          <div
 +            role="img"
 +            aria-label={ariaLabel}
-+            className="grid cursor-default grid-cols-[2.5rem_1fr_auto] items-center gap-1.5 text-xs whitespace-nowrap"
++            className="grid h-4 cursor-default grid-cols-[2.5rem_1fr_auto] items-center gap-1.5 text-xs whitespace-nowrap"
 +          />
 +        }
 +      >
 +        <span className="flex items-center text-muted-foreground">
 +          <InfinityIcon aria-hidden className="size-3.5" />
 +        </span>
-+        <LimitBar displayed={fill} used={fill} color={color} />
++        <LimitBar used={fill} color={color} />
 +        <span className="min-w-10 text-right tabular-nums">{displayValue}</span>
 +      </SharedTooltipTrigger>
 +    </div>
@@ -877,43 +888,6 @@ index 00000000..efc0d5ca
 +        className={optionClass(metric === "tokens")}
 +      >
 +        {gt({ context: "usage shown as token count, short" })`Tok`}
-+      </button>
-+    </div>
-+  );
-+}
-+
-+/** Shows limits as the share used or the share left; it is T3's own setting, so every view follows. */
-+function LimitModeToggle() {
-+  const gt = useGT();
-+  const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
-+  const choose = (value: boolean) => {
-+    if (value !== showUsed) void updateClientSettings({ usageLimitsShowUsed: value });
-+  };
-+  const optionClass = (active: boolean) =>
-+    active
-+      ? "rounded-sm bg-card px-1.5 text-foreground shadow-xs ring-1 ring-border/60 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
-+      : "rounded-sm px-1.5 text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset";
-+  return (
-+    <div
-+      role="group"
-+      aria-label={gt`Show limits as`}
-+      className="flex shrink-0 items-center rounded-md bg-muted p-0.5 text-xs ring-1 ring-border/40"
-+    >
-+      <button
-+        type="button"
-+        aria-pressed={showUsed}
-+        onClick={() => choose(true)}
-+        className={optionClass(showUsed)}
-+      >
-+        {gt({ context: "usage limits shown as the share consumed" })`Used`}
-+      </button>
-+      <button
-+        type="button"
-+        aria-pressed={!showUsed}
-+        onClick={() => choose(false)}
-+        className={optionClass(!showUsed)}
-+      >
-+        {gt({ context: "usage limits shown as the share remaining" })`Left`}
 +      </button>
 +    </div>
 +  );
@@ -1254,12 +1228,6 @@ index 00000000..efc0d5ca
 +      {limits.length > 0 || unlimited.length > 0 ? (
 +        <>
 +          {canReadSpend ? <div className="h-px bg-border" /> : null}
-+          <div className="flex items-center gap-2">
-+            <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
-+              {canReadSpend ? gt`Limits` : null}
-+            </span>
-+            <LimitModeToggle />
-+          </div>
 +          {limits.map((summary) => (
 +            <LimitBlock key={summary.driver} summary={summary} now={now} />
 +          ))}
