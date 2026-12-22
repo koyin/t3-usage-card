@@ -48,7 +48,7 @@ No Python needed: Windows PowerShell 5.1, built into Windows, is enough.
 ### macOS
 
 ```sh
-git clone https://github.com/augiefra/t3-usage-card.git
+git clone https://github.com/koyin/t3-usage-card.git
 cd t3-usage-card
 ./install.sh --auto-update
 ```
@@ -60,7 +60,7 @@ The first run takes about a minute. Then, once, in T3 Code: open **View → Use 
 In PowerShell or Command Prompt:
 
 ```bat
-git clone https://github.com/augiefra/t3-usage-card.git
+git clone https://github.com/koyin/t3-usage-card.git
 cd t3-usage-card
 .\install.cmd -AutoUpdate
 ```
