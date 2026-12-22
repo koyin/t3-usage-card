@@ -20,10 +20,10 @@ index 28c7d064..5817a3ec 100644
        </div>
 diff --git a/apps/web/src/components/sidebar/SidebarUsageCard.tsx b/apps/web/src/components/sidebar/SidebarUsageCard.tsx
 new file mode 100644
-index 00000000..cb717f6d
+index 00000000..c2069ef1
 --- /dev/null
 +++ b/apps/web/src/components/sidebar/SidebarUsageCard.tsx
-@@ -0,0 +1,1286 @@
+@@ -0,0 +1,1344 @@
 +import { useAtomValue } from "@effect/atom-react";
 +import { mergeAnsweredUsage } from "@t3tools/client-runtime/state/usage-selection";
 +import {
@@ -389,6 +389,32 @@ index 00000000..cb717f6d
 +  })`${{ days }}d ${{ hours: remHours }}h`;
 +}
 +
++/** Shortened countdown for compact view: exact minutes under 1h, approximate whole hours/days above. */
++function formatCompactResetCountdown(
++  resetAt: number,
++  now: number,
++  gt: ReturnType<typeof useGT>,
++): string | null {
++  const diffMs = resetAt - now;
++  if (diffMs <= 0) return null;
++  const totalMinutes = Math.max(1, Math.ceil(diffMs / 60_000));
++  if (totalMinutes < 60) {
++    return gt({ context: "short reset countdown in minutes" })`${{ minutes: totalMinutes }}m`;
++  }
++  const roundedHours = Math.round(totalMinutes / 60);
++  if (roundedHours < 24) {
++    const hours = gt({
++      context: "short reset countdown in whole hours",
++    })`${{ hours: roundedHours }}h`;
++    return totalMinutes % 60 === 0 ? hours : `~${hours}`;
++  }
++  const roundedDays = Math.round(totalMinutes / (24 * 60));
++  const days = gt({
++    context: "short reset countdown in whole days",
++  })`${{ days: roundedDays }}d`;
++  return totalMinutes % (24 * 60) === 0 ? days : `~${days}`;
++}
++
 +/** The row's short label: the scope of a per-model limit ("Fable"), else the window length. */
 +function windowShortLabel(
 +  window: LimitPoolWindow,
@@ -594,7 +620,7 @@ index 00000000..cb717f6d
 +  return Math.max(2, Math.min(100, Math.round((tokens / scale) * 100)));
 +}
 +
-+/** One line per service: its bars stacked, and the share of the tightest limit. */
++/** One line per service: its bars stacked, with percentages and shortened reset countdowns. */
 +function CompactLimitRow({
 +  summary,
 +  now,
@@ -604,6 +630,7 @@ index 00000000..cb717f6d
 +}) {
 +  const gt = useGT();
 +  const locale = useLocale();
++  const m = useMessages();
 +  const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
 +  const color = driverColor(summary.driver);
 +  const rows = summary.windows.map((window) => {
@@ -612,6 +639,10 @@ index 00000000..cb717f6d
 +    const elapsed = windowElapsedPercent(window, now);
 +    const tone = paceToneOf(used, elapsed, window.kind);
 +    const runOut = runOutOf(window, used, now);
++    // Resets are sorted by time but not filtered: a stale account can sit first.
++    const next = window.resets.find((reset) => reset.at > now) ?? window.resets.at(-1);
++    const resetsIn = next ? formatResetsIn(next.member.window, now, m, "in") : null;
++    const resetCompact = next ? formatCompactResetCountdown(next.at, now, gt) : null;
 +    return {
 +      window,
 +      remaining,
@@ -619,6 +650,8 @@ index 00000000..cb717f6d
 +      elapsed,
 +      tone,
 +      runOut,
++      resetsIn,
++      resetCompact,
 +      displayed: usageLimitDisplayPercent(remaining, showUsed),
 +    };
 +  });
@@ -634,14 +667,18 @@ index 00000000..cb717f6d
 +  const session = rows.find((row) => row.window.kind === "session");
 +  const longer = tightestOf(rows.filter((row) => row !== session));
 +  const tightest = tightestOf(rows)!;
-+  const lines = rows.map(({ window, used, remaining, runOut }) => {
++  const lines = rows.map(({ window, used, remaining, resetsIn, runOut }) => {
 +    const label = window.label;
 +    const base = showUsed
-+      ? gt`${{ label }}: ${{ used }}% used`
-+      : gt`${{ label }}: ${{ remaining }}% left`;
-+    if (!runOut) return base;
++      ? resetsIn
++        ? gt`${{ label }}: ${{ used }}% used, ${{ resetsIn }}`
++        : gt`${{ label }}: ${{ used }}% used`
++      : resetsIn
++        ? gt`${{ label }}: ${{ remaining }}% left, ${{ resetsIn }}`
++        : gt`${{ label }}: ${{ remaining }}% left`;
++    if (!runOut) return { id: window.id, text: base };
 +    const when = formatRunOut(runOut, locale, gt).short;
-+    return `${base} · ⚠ ${when}`;
++    return { id: window.id, text: `${base} · ⚠ ${when}` };
 +  });
 +  return (
 +    <SharedTooltipTrigger
@@ -650,8 +687,8 @@ index 00000000..cb717f6d
 +        <div className="flex flex-col gap-0.5 text-left">
 +          <div className="font-medium">{summary.label}</div>
 +          {lines.map((line) => (
-+            <div key={line} className="tabular-nums">
-+              {line}
++            <div key={line.id} className="tabular-nums">
++              {line.text}
 +            </div>
 +          ))}
 +        </div>
@@ -659,13 +696,13 @@ index 00000000..cb717f6d
 +      render={
 +        <div
 +          role="img"
-+          aria-label={[summary.label, ...lines].join(", ")}
++          aria-label={[summary.label, ...lines.map((line) => line.text)].join(", ")}
 +          className="col-span-full grid cursor-default grid-cols-subgrid items-center text-xs whitespace-nowrap"
 +        />
 +      }
 +    >
 +      <ProviderMark driver={summary.driver} displayName={summary.displayName} />
-+      <span className="flex flex-col gap-0.5">
++      <span className="flex min-w-0 flex-col gap-0.5">
 +        {rows.map((row) => (
 +          <LimitBar
 +            key={row.window.id}
@@ -679,23 +716,44 @@ index 00000000..cb717f6d
 +        ))}
 +      </span>
 +      {session !== undefined && longer !== undefined ? (
-+        <span className="flex items-baseline justify-end gap-1.5">
-+          <span className={cn("min-w-9", percentTextClass(session.used))}>
-+            {gt`${{ used: session.displayed }}%`}
++        <>
++          <span className="text-right tabular-nums">
++            <span className={percentTextClass(session.used)}>
++              {gt`${{ used: session.displayed }}%`}
++            </span>
++            {session.resetCompact ? (
++              <span className="ml-0.5 text-3xs text-muted-foreground">
++                {`(${session.resetCompact})`}
++              </span>
++            ) : null}
 +          </span>
-+          <span
-+            className={cn(
-+              "min-w-7 text-3xs",
-+              percentTextClass(longer.used),
-+              longer.used < USED_ALERT_PERCENT && "text-muted-foreground",
-+            )}
-+          >
-+            {gt`${{ used: longer.displayed }}%`}
++          <span className="text-right tabular-nums">
++            <span
++              className={cn(
++                "text-3xs",
++                percentTextClass(longer.used),
++                longer.used < USED_ALERT_PERCENT && "text-muted-foreground",
++              )}
++            >
++              {gt`${{ used: longer.displayed }}%`}
++            </span>
++            {longer.resetCompact ? (
++              <span className="ml-0.5 text-3xs text-muted-foreground">
++                {`(${longer.resetCompact})`}
++              </span>
++            ) : null}
 +          </span>
-+        </span>
++        </>
 +      ) : (
-+        <span className={cn("min-w-10", percentTextClass(tightest.used))}>
-+          {gt`${{ used: tightest.displayed }}%`}
++        <span className="col-span-2 text-right tabular-nums">
++          <span className={percentTextClass(tightest.used)}>
++            {gt`${{ used: tightest.displayed }}%`}
++          </span>
++          {tightest.resetCompact ? (
++            <span className="ml-0.5 text-3xs text-muted-foreground">
++              {`(${tightest.resetCompact})`}
++            </span>
++          ) : null}
 +        </span>
 +      )}
 +    </SharedTooltipTrigger>
@@ -847,7 +905,7 @@ index 00000000..cb717f6d
 +      >
 +        <ProviderMark driver={presentation.driverKind} displayName={presentation.label} />
 +        <LimitBar displayed={fill} used={fill} color={color} compact />
-+        <span className="min-w-10 text-right tabular-nums">{displayValue}</span>
++        <span className="col-span-2 min-w-10 text-right tabular-nums">{displayValue}</span>
 +      </SharedTooltipTrigger>
 +    );
 +  }
@@ -1203,7 +1261,7 @@ index 00000000..cb717f6d
 +    return (
 +      <div className="flex flex-col gap-2 rounded-lg border border-border bg-card p-2.5 text-sm">
 +        {header}
-+        <div className="grid grid-cols-[0.75rem_1fr_auto] gap-x-2 gap-y-2">
++        <div className="grid grid-cols-[0.75rem_1fr_auto_auto] gap-x-1.5 gap-y-2">
 +          {limits.map((summary) => (
 +            <CompactLimitRow key={summary.driver} summary={summary} now={now} />
 +          ))}
